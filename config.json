@@ -42,5 +42,12 @@
   "pdf": {
     "page_size": "Asli",
     "max_kb": 0
+  },
+  "gmail": {
+    "sender_email": "",
+    "app_password": "",
+    "default_to": "",
+    "default_cc": "",
+    "subject_prefix": "Berkas Dokumen"
   }
 }

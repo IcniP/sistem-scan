@@ -25,6 +25,15 @@ from PIL import ImageTk
 
 from core.classifier import LocalDocumentClassifier
 from core.config_manager import ConfigManager
+from core.email_composer import (
+    GMAIL_MAX_ATTACH_MB,
+    build_default_body,
+    build_email_message,
+    collect_pdfs_from_folder,
+    open_gmail_drafts_in_browser,
+    save_draft_to_gmail,
+    total_size_mb,
+)
 from core.pdf_engine import (
     DocumentGroup,
     build_pdf_from_group,
@@ -232,6 +241,7 @@ class SmartScanApp(tk.Tk):
         self._busy: bool = False
         self._stop_scan_event = threading.Event()
         self._auto_scanning: bool = False
+        self.last_saved_folder: str = ""
 
         # Directory Stay state:
         # `last_stayed_dir` = persistent folder remembered across saves.
@@ -572,6 +582,12 @@ class SmartScanApp(tk.Tk):
             text="Simpan Semua Dokumen (PDF)",
             style="Accent.TButton",
             command=self._save_all_groups,
+        ).pack(fill="x", pady=(0, 6))
+
+        ttk.Button(
+            save_box,
+            text="✉ Compose Gmail Draft (dari Folder)",
+            command=self._open_gmail_compose,
         ).pack(fill="x")
 
         # 4. STATUS BAR
@@ -1286,6 +1302,10 @@ class SmartScanApp(tk.Tk):
             messagebox.showerror("Gagal Menyimpan PDF", str(exc))
             return
 
+        # Remember the folder where files were just saved for 1-click Compose Gmail
+        if saved_paths:
+            self.last_saved_folder = str(saved_paths[0].parent)
+
         # Apply Stay vs One-Time directory rule
         self._after_save_directory_behavior()
 
@@ -1299,6 +1319,11 @@ class SmartScanApp(tk.Tk):
             f"{len(saved_paths)} file PDF berhasil disimpan:\n\n{summary}",
         )
 
+    def _open_gmail_compose(self) -> None:
+        initial_folder = self.last_saved_folder or self.active_dir_var.get().strip()
+        dlg = GmailComposeDialog(self, self.cfg, initial_folder=initial_folder)
+        self.wait_window(dlg)
+
     def _on_close(self) -> None:
         self._stop_scan_event.set()
         self._auto_scanning = False
@@ -1307,6 +1332,210 @@ class SmartScanApp(tk.Tk):
         except Exception:
             pass
         self.destroy()
+
+
+class GmailComposeDialog(tk.Toplevel):
+    """Compose a Gmail Draft with all PDFs from a completed folder (Option 1: IMAP Drafts)."""
+
+    def __init__(self, parent: tk.Misc, cfg: ConfigManager, initial_folder: str = "") -> None:
+        super().__init__(parent)
+        self.title("Compose Gmail Draft — Lampirkan PDF dari Folder")
+        self.geometry("600x590")
+        self.minsize(540, 540)
+        self.transient(parent)
+        self.grab_set()
+
+        self.cfg = cfg
+        gm = cfg.data.get("gmail", {})
+        self.pdf_files: list[Path] = []
+
+        frm = ttk.Frame(self, padding=12)
+        frm.pack(fill="both", expand=True)
+
+        # 1. Folder selector
+        f_box = ttk.LabelFrame(frm, text="1. Folder Dokumen PDF", padding=8)
+        f_box.pack(fill="x", pady=(0, 8))
+        frow = ttk.Frame(f_box)
+        frow.pack(fill="x")
+        self.folder_var = tk.StringVar(value=initial_folder)
+        ttk.Entry(frow, textvariable=self.folder_var, state="readonly").pack(
+            side="left", fill="x", expand=True, padx=(0, 6)
+        )
+        ttk.Button(frow, text="Pilih Folder...", command=self._pick_folder).pack(side="right")
+
+        self.lbl_files = ttk.Label(f_box, text="0 file PDF", foreground="#555555")
+        self.lbl_files.pack(anchor="w", pady=(4, 0))
+
+        # 2. Gmail Account (saved locally in config.json)
+        a_box = ttk.LabelFrame(frm, text="2. Akun Gmail Pengirim (Tersimpan Lokal)", padding=8)
+        a_box.pack(fill="x", pady=(0, 8))
+
+        r_em = ttk.Frame(a_box)
+        r_em.pack(fill="x", pady=(0, 4))
+        ttk.Label(r_em, text="Email Gmail:", width=16).pack(side="left")
+        self.sender_var = tk.StringVar(value=gm.get("sender_email", ""))
+        ttk.Entry(r_em, textvariable=self.sender_var).pack(side="left", fill="x", expand=True)
+
+        r_pw = ttk.Frame(a_box)
+        r_pw.pack(fill="x")
+        ttk.Label(r_pw, text="App Password:", width=16).pack(side="left")
+        self.pwd_var = tk.StringVar(value=gm.get("app_password", ""))
+        ttk.Entry(r_pw, textvariable=self.pwd_var, show="*").pack(
+            side="left", fill="x", expand=True, padx=(0, 6)
+        )
+        ttk.Button(r_pw, text="? Cara Buat", width=11, command=self._show_app_pwd_help).pack(
+            side="right"
+        )
+
+        # 3. Email Details
+        m_box = ttk.LabelFrame(frm, text="3. Detail Email", padding=8)
+        m_box.pack(fill="both", expand=True, pady=(0, 8))
+
+        r_to = ttk.Frame(m_box)
+        r_to.pack(fill="x", pady=(0, 4))
+        ttk.Label(r_to, text="Kepada (To):", width=14).pack(side="left")
+        self.to_var = tk.StringVar(value=gm.get("default_to", ""))
+        ttk.Entry(r_to, textvariable=self.to_var).pack(side="left", fill="x", expand=True)
+
+        r_cc = ttk.Frame(m_box)
+        r_cc.pack(fill="x", pady=(0, 4))
+        ttk.Label(r_cc, text="CC (opsional):", width=14).pack(side="left")
+        self.cc_var = tk.StringVar(value=gm.get("default_cc", ""))
+        ttk.Entry(r_cc, textvariable=self.cc_var).pack(side="left", fill="x", expand=True)
+
+        r_sb = ttk.Frame(m_box)
+        r_sb.pack(fill="x", pady=(0, 6))
+        ttk.Label(r_sb, text="Subjek:", width=14).pack(side="left")
+        self.subj_var = tk.StringVar(value="")
+        ttk.Entry(r_sb, textvariable=self.subj_var).pack(side="left", fill="x", expand=True)
+
+        ttk.Label(m_box, text="Isi Email:").pack(anchor="w")
+        self.txt_body = tk.Text(m_box, height=8, font=("Segoe UI", 9))
+        self.txt_body.pack(fill="both", expand=True, pady=(2, 0))
+
+        # Footer buttons & status
+        self.lbl_status = ttk.Label(frm, text="", foreground="#555555")
+        self.lbl_status.pack(anchor="w", pady=(0, 6))
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="Tutup", command=self.destroy).pack(side="right", padx=(6, 0))
+        self.btn_create = ttk.Button(
+            btns,
+            text="✉ Buat Draft di Gmail & Buka Browser",
+            style="Accent.TButton",
+            command=self._on_create_draft,
+        )
+        self.btn_create.pack(side="right")
+
+        self._load_folder_pdfs(initial_folder)
+
+    def _pick_folder(self) -> None:
+        initial = self.folder_var.get()
+        if not os.path.isdir(initial):
+            initial = str(Path.home())
+        chosen = filedialog.askdirectory(
+            title="Pilih Folder Berisi File PDF",
+            initialdir=initial,
+            parent=self,
+        )
+        if chosen:
+            norm = os.path.normpath(chosen)
+            self.folder_var.set(norm)
+            self._load_folder_pdfs(norm)
+
+    def _load_folder_pdfs(self, folder: str) -> None:
+        self.pdf_files = collect_pdfs_from_folder(folder) if folder else []
+        mb = total_size_mb(self.pdf_files)
+        if not self.pdf_files:
+            self.lbl_files.config(
+                text="Belum ada file PDF di folder ini. Pilih folder yang berisi PDF hasil simpan."
+            )
+            return
+        warn = " (PERINGATAN: > 24 MB, batas Gmail 25 MB!)" if mb > GMAIL_MAX_ATTACH_MB else ""
+        self.lbl_files.config(text=f"{len(self.pdf_files)} file PDF ditemukan • Total {mb:.2f} MB{warn}")
+
+        folder_name = Path(folder).name or "Dokumen"
+        prefix = self.cfg.data.get("gmail", {}).get("subject_prefix", "Berkas Dokumen")
+        self.subj_var.set(f"{prefix} - {folder_name} ({len(self.pdf_files)} file)")
+        self.txt_body.delete("1.0", "end")
+        self.txt_body.insert("1.0", build_default_body(folder_name, self.pdf_files))
+
+    def _show_app_pwd_help(self) -> None:
+        messagebox.showinfo(
+            "Cara Buat App Password Gmail (1 Menit)",
+            "1. Buka https://myaccount.google.com/security di browser.\n"
+            "2. Aktifkan 'Verifikasi 2 Langkah' (2-Step Verification) jika belum.\n"
+            "3. Buka https://myaccount.google.com/apppasswords\n"
+            "4. Ketik nama aplikasi (misal: SmartScan) lalu klik 'Create'.\n"
+            "5. Copy 16 huruf App Password tersebut dan paste di kolom ini.\n\n"
+            "App Password ini tersimpan lokal di PC Anda saja.",
+            parent=self,
+        )
+
+    def _on_create_draft(self) -> None:
+        if not self.pdf_files:
+            messagebox.showwarning("Perhatian", "Tidak ada file PDF di folder terpilih.", parent=self)
+            return
+        sender = self.sender_var.get().strip()
+        pwd = self.pwd_var.get().strip()
+        to_addrs = self.to_var.get().strip()
+        cc_addrs = self.cc_var.get().strip()
+        subject = self.subj_var.get().strip()
+        body = self.txt_body.get("1.0", "end").strip()
+
+        if not sender or not pwd:
+            messagebox.showwarning(
+                "Akun Gmail Belum Diisi",
+                "Isi Email Gmail Pengirim dan App Password (16 huruf) terlebih dahulu.",
+                parent=self,
+            )
+            return
+
+        # Persist sender / default recipients locally in config.json
+        self.cfg.data.setdefault("gmail", {})
+        self.cfg.data["gmail"]["sender_email"] = sender
+        self.cfg.data["gmail"]["app_password"] = pwd
+        self.cfg.data["gmail"]["default_to"] = to_addrs
+        self.cfg.data["gmail"]["default_cc"] = cc_addrs
+        self.cfg.save()
+
+        self.btn_create.config(state="disabled")
+        self.lbl_status.config(text="Mengunggah Draft + lampiran PDF ke Gmail...")
+
+        def worker() -> None:
+            try:
+                msg = build_email_message(
+                    sender_email=sender,
+                    to_addrs=to_addrs,
+                    cc_addrs=cc_addrs,
+                    subject=subject,
+                    body=body,
+                    attachments=self.pdf_files,
+                )
+                box = save_draft_to_gmail(sender, pwd, msg)
+                open_gmail_drafts_in_browser()
+                self.after(0, lambda b=box: self._on_success(b))
+            except Exception as exc:
+                self.after(0, lambda e=exc: self._on_error(str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_success(self, mailbox: str) -> None:
+        self.btn_create.config(state="normal")
+        self.lbl_status.config(text=f"Draft berhasil dibuat di {mailbox}!")
+        messagebox.showinfo(
+            "Draft Gmail Berhasil Dibuat",
+            f"Draft email beserta {len(self.pdf_files)} lampiran PDF sudah masuk ke {mailbox}.\n"
+            "Browser Gmail Drafts telah dibuka — silakan cek lalu klik Kirim.",
+            parent=self,
+        )
+        self.destroy()
+
+    def _on_error(self, err: str) -> None:
+        self.btn_create.config(state="normal")
+        self.lbl_status.config(text="Gagal membuat draft Gmail.")
+        messagebox.showerror("Gagal Membuat Draft Gmail", err, parent=self)
 
 
 if __name__ == "__main__":

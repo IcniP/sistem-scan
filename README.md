@@ -41,3 +41,5 @@ Aplikasi desktop super ringan (**~61 MB RAM**) untuk scan dokumen dengan **Fujit
 * **Folder Tujuan Manual + Checklist `Stay`:**
   * **`Stay` dicentang:** folder terkunci dan terus dipakai untuk penyimpanan berikutnya.
   * **`Stay` tidak dicentang:** folder hanya dipakai 1× simpan, lalu otomatis kembali ke folder terakhir sebelumnya.
+* **Compose Gmail Draft Otomatis (`✉ Compose Gmail Draft`):**
+  * Otomatis membaca seluruh file PDF dari folder yang baru selesai disimpan, melampirkan semuanya ke **Draft Gmail** (via IMAP + App Password 16 huruf — mendukung Gmail bahasa Inggris `[Gmail]/Drafts` maupun Indonesia `[Gmail]/Draf`), lalu langsung membuka tab **Gmail Drafts** di browser untuk dicek & dikirim.

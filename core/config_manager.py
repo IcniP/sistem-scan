@@ -57,6 +57,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "page_size": "Asli",  # Asli | A4 | F4
         "max_kb": 0,  # 0 = tanpa batas, e.g. 500 or 1024
     },
+    "gmail": {
+        "sender_email": "",
+        "app_password": "",
+        "default_to": "",
+        "default_cc": "",
+        "subject_prefix": "Berkas Dokumen",
+    },
 }
 
 
