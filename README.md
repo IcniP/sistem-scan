@@ -41,5 +41,8 @@ Aplikasi desktop super ringan (**~61 MB RAM**) untuk scan dokumen dengan **Fujit
 * **Folder Tujuan Manual + Checklist `Stay`:**
   * **`Stay` dicentang:** folder terkunci dan terus dipakai untuk penyimpanan berikutnya.
   * **`Stay` tidak dicentang:** folder hanya dipakai 1× simpan, lalu otomatis kembali ke folder terakhir sebelumnya.
-* **Compose Gmail Draft Otomatis (`✉ Compose Gmail Draft`):**
+* **Compose Gmail Draft Otomatis (`✉ Gmail Draft`):**
   * Otomatis membaca seluruh file PDF dari folder yang baru selesai disimpan, melampirkan semuanya ke **Draft Gmail** (via IMAP + App Password 16 huruf — mendukung Gmail bahasa Inggris `[Gmail]/Drafts` maupun Indonesia `[Gmail]/Draf`), lalu langsung membuka tab **Gmail Drafts** di browser untuk dicek & dikirim.
+* **Kirim Folder via LAN / LAN Messenger 1.2.35 (`☑ Langsung kirim folder setelah Simpan`):**
+  * Otomatis mengambil daftar orang dari **LAN Messenger 1.2.35** (UDP `239.255.100.100:50000` & AppData lokal), sesama PC **SmartScanClassifier** di LAN, dan kontak **Shared Folder LAN (`\\PC\Share`)**.
+  * Jika dicentang, begitu selesai klik **Simpan**, seluruh folder PDF langsung dikirim ke orang yang dipilih (via TCP LAN langsung, Shared Folder `\\PC\Share`, atau auto-copy Clipboard + buka `LAN Messenger` tinggal `Ctrl+V`).

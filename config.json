@@ -49,5 +49,11 @@
     "default_to": "",
     "default_cc": "",
     "subject_prefix": "Berkas Dokumen"
+  },
+  "lan": {
+    "display_name": "User",
+    "auto_send_after_save": false,
+    "selected_recipient": "",
+    "contacts": []
   }
 }

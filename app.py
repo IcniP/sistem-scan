@@ -14,6 +14,7 @@ Features:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -33,6 +34,14 @@ from core.email_composer import (
     open_gmail_drafts_in_browser,
     save_draft_to_gmail,
     total_size_mb,
+)
+from core.lan_transfer import (
+    LanRecipient,
+    LanService,
+    copy_files_to_windows_clipboard,
+    find_lmc_exe,
+    send_folder_to_share,
+    send_folder_via_tcp,
 )
 from core.pdf_engine import (
     DocumentGroup,
@@ -244,6 +253,17 @@ class SmartScanApp(tk.Tk):
         self._auto_scanning: bool = False
         self.last_saved_folder: str = ""
 
+        # LAN & LAN Messenger 1.2.35 state
+        lan_cfg = self.cfg.data.get("lan", {})
+        self.auto_send_lan_var = tk.BooleanVar(value=bool(lan_cfg.get("auto_send_after_save", False)))
+        self.lan_recipient_var = tk.StringVar(value=str(lan_cfg.get("selected_recipient", "")))
+        self._lan_recipients: list[LanRecipient] = []
+        self.lan_service = LanService(
+            display_name=str(lan_cfg.get("display_name", os.environ.get("USERNAME", "User"))),
+            receive_base_dir_getter=lambda: self.last_stayed_dir,
+            on_folder_received=self._on_lan_folder_received,
+        )
+
         # Directory Stay state:
         # `last_stayed_dir` = persistent folder remembered across saves.
         # `active_dir_var`  = currently displayed folder (can be a one-time override when Stay is OFF).
@@ -286,6 +306,8 @@ class SmartScanApp(tk.Tk):
         self._build_ui()
         self._update_stay_hint()
         self._refresh_scanner_status()
+        self.lan_service.start()
+        self.after(1500, self._refresh_lan_recipients)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -567,28 +589,61 @@ class SmartScanApp(tk.Tk):
         self.lbl_stay_hint = ttk.Label(dir_box, text="", style="Muted.TLabel", wraplength=290)
         self.lbl_stay_hint.pack(anchor="w")
 
+        # LAN / LAN Messenger auto-send options
+        lan_box = ttk.LabelFrame(right_frame, text="Kirim Folder via LAN / LAN Messenger", padding=8)
+        lan_box.pack(fill="x", pady=(0, 8))
+
+        ttk.Checkbutton(
+            lan_box,
+            text="Langsung kirim folder setelah Simpan",
+            variable=self.auto_send_lan_var,
+            command=self._on_auto_send_lan_toggled,
+        ).pack(anchor="w", pady=(0, 4))
+
+        lrow = ttk.Frame(lan_box)
+        lrow.pack(fill="x")
+        ttk.Label(lrow, text="Ke:").pack(side="left")
+        self.cmb_lan_recipient = ttk.Combobox(
+            lrow,
+            textvariable=self.lan_recipient_var,
+            state="readonly",
+        )
+        self.cmb_lan_recipient.pack(side="left", fill="x", expand=True, padx=(4, 4))
+        self.cmb_lan_recipient.bind("<<ComboboxSelected>>", self._on_lan_recipient_selected)
+        ttk.Button(lrow, text="↻", width=3, command=self._refresh_lan_recipients).pack(
+            side="left", padx=(0, 3)
+        )
+        ttk.Button(lrow, text="+", width=3, command=self._add_lan_contact_dialog).pack(side="right")
+
         # Save buttons
-        save_box = ttk.LabelFrame(right_frame, text="Simpan Hasil PDF", padding=8)
+        save_box = ttk.LabelFrame(right_frame, text="Simpan & Kirim Hasil PDF", padding=8)
         save_box.pack(fill="x")
 
         ttk.Button(
             save_box,
             text="Simpan Dokumen Terpilih (PDF)",
             command=self._save_selected_group,
-        ).pack(fill="x", pady=(0, 6))
+        ).pack(fill="x", pady=(0, 5))
 
         ttk.Button(
             save_box,
             text="Simpan Semua Dokumen (PDF)",
             style="Accent.TButton",
             command=self._save_all_groups,
-        ).pack(fill="x", pady=(0, 6))
+        ).pack(fill="x", pady=(0, 5))
 
+        send_row = ttk.Frame(save_box)
+        send_row.pack(fill="x")
         ttk.Button(
-            save_box,
-            text="✉ Compose Gmail Draft (dari Folder)",
+            send_row,
+            text="✉ Gmail Draft",
             command=self._open_gmail_compose,
-        ).pack(fill="x")
+        ).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(
+            send_row,
+            text="📡 Kirim Folder LAN",
+            command=self._send_last_folder_lan_manual,
+        ).pack(side="right", fill="x", expand=True)
 
         # 4. STATUS BAR
         sbar = ttk.Frame(self, padding=(10, 4))
@@ -1362,12 +1417,20 @@ class SmartScanApp(tk.Tk):
             messagebox.showerror("Gagal Menyimpan PDF", str(exc))
             return
 
-        # Remember the folder where files were just saved for 1-click Compose Gmail
+        # Remember the folder where files were just saved for 1-click Compose Gmail / LAN
+        saved_folder: Path | None = None
         if saved_paths:
-            self.last_saved_folder = str(saved_paths[0].parent)
+            saved_folder = saved_paths[0].parent
+            self.last_saved_folder = str(saved_folder)
 
         # Apply Stay vs One-Time directory rule
         self._after_save_directory_behavior()
+
+        # Optional: auto-send folder via LAN / LAN Messenger right after saving
+        lan_note = ""
+        if self.auto_send_lan_var.get() and saved_folder is not None:
+            ok, msg = self._send_folder_to_selected_lan_recipient(saved_folder, silent_on_ok=True)
+            lan_note = f"\n\n[Kirim LAN] {msg}"
 
         summary = "\n".join(f"• {p}" for p in saved_paths[:8])
         if len(saved_paths) > 8:
@@ -1376,7 +1439,7 @@ class SmartScanApp(tk.Tk):
         self.status_var.set(f"Berhasil menyimpan {len(saved_paths)} file PDF.")
         messagebox.showinfo(
             "Berhasil Disimpan",
-            f"{len(saved_paths)} file PDF berhasil disimpan:\n\n{summary}",
+            f"{len(saved_paths)} file PDF berhasil disimpan:\n\n{summary}{lan_note}",
         )
 
     def _open_gmail_compose(self) -> None:
@@ -1384,9 +1447,153 @@ class SmartScanApp(tk.Tk):
         dlg = GmailComposeDialog(self, self.cfg, initial_folder=initial_folder)
         self.wait_window(dlg)
 
+    # ------------------------------------------------------------------
+    # LAN & LAN Messenger 1.2.35 Sending / Receiving
+    # ------------------------------------------------------------------
+    def _on_auto_send_lan_toggled(self) -> None:
+        self.cfg.data.setdefault("lan", {})
+        self.cfg.data["lan"]["auto_send_after_save"] = bool(self.auto_send_lan_var.get())
+        self.cfg.save()
+
+    def _on_lan_recipient_selected(self, _event: object = None) -> None:
+        self.cfg.data.setdefault("lan", {})
+        self.cfg.data["lan"]["selected_recipient"] = self.lan_recipient_var.get()
+        self.cfg.save()
+
+    def _refresh_lan_recipients(self) -> None:
+        saved = self.cfg.data.get("lan", {}).get("contacts", [])
+        self._lan_recipients = self.lan_service.get_recipients(saved_contacts=saved)
+        labels = [r.display_label() for r in self._lan_recipients]
+        self.cmb_lan_recipient["values"] = labels
+        if labels and not self.lan_recipient_var.get():
+            self.lan_recipient_var.set(labels[0])
+        # Periodic background refresh every 10s
+        self.after(10000, self._refresh_lan_recipients)
+
+    def _add_lan_contact_dialog(self) -> None:
+        name = simpledialog.askstring(
+            "Tambah Kontak LAN / LAN Messenger",
+            "Nama Orang / User (misal: Budi - Kredit):",
+            parent=self,
+        )
+        if not name or not name.strip():
+            return
+        target = simpledialog.askstring(
+            "Alamat Tujuan LAN",
+            "Masukkan salah satu:\n"
+            "• Shared Folder PC rekan (contoh: \\\\PC-BUDI\\Inbox)\n"
+            "• IP PC rekan yang pakai SmartScan (contoh: 192.168.1.25)\n"
+            "• Atau kosongkan jika hanya ingin pakai LAN Messenger (Ctrl+V):",
+            parent=self,
+        )
+        contacts = self.cfg.data.setdefault("lan", {}).setdefault("contacts", [])
+        contacts.append({"name": name.strip(), "target": (target or "").strip()})
+        self.cfg.save()
+        self._lan_recipients = self.lan_service.get_recipients(saved_contacts=contacts)
+        labels = [r.display_label() for r in self._lan_recipients]
+        self.cmb_lan_recipient["values"] = labels
+        # Select the newly added contact
+        for lbl in labels:
+            if lbl.startswith(name.strip()):
+                self.lan_recipient_var.set(lbl)
+                self._on_lan_recipient_selected()
+                break
+        self.status_var.set(f"Kontak LAN '{name.strip()}' ditambahkan.")
+
+    def _get_selected_lan_recipient(self) -> LanRecipient | None:
+        label = self.lan_recipient_var.get().strip()
+        for r in self._lan_recipients:
+            if r.display_label() == label:
+                return r
+        return None
+
+    def _send_folder_to_selected_lan_recipient(
+        self, folder_path: Path, silent_on_ok: bool = False
+    ) -> tuple[bool, str]:
+        rec = self._get_selected_lan_recipient()
+        if rec is None:
+            msg = "Belum ada orang tujuan LAN yang dipilih. Klik '↻' atau '+' untuk menambah."
+            if not silent_on_ok:
+                messagebox.showwarning("Tujuan LAN Kosong", msg)
+            return False, msg
+
+        addr = rec.address.strip()
+        sender_name = self.cfg.data.get("lan", {}).get("display_name", os.environ.get("USERNAME", "User"))
+
+        # Route 1: Direct LAN Shared Folder (\\PC\Share)
+        if addr.startswith("\\\\"):
+            try:
+                dest = send_folder_to_share(addr, folder_path)
+                msg = f"Folder berhasil disalin ke {rec.name} ({dest})."
+                if not silent_on_ok:
+                    messagebox.showinfo("Terkirim via Shared Folder LAN", msg)
+                return True, msg
+            except Exception as exc:
+                err = f"Gagal salin ke Shared Folder {addr}: {exc}"
+                if not silent_on_ok:
+                    messagebox.showerror("Gagal Kirim LAN", err)
+                return False, err
+
+        # Route 2: Direct SmartScanClassifier TCP Peer Transfer
+        if rec.source == "SmartScan LAN" or (addr and re.match(r"^\d+\.\d+\.\d+\.\d+$", addr)):
+            try:
+                cnt = send_folder_via_tcp(addr, folder_path, sender_name=sender_name, port=rec.tcp_port)
+                msg = f"{cnt} file PDF dalam folder '{folder_path.name}' berhasil terkirim langsung ke {rec.name} ({addr})."
+                if not silent_on_ok:
+                    messagebox.showinfo("Terkirim via LAN", msg)
+                return True, msg
+            except Exception as tcp_exc:
+                # If TCP failed on an LMC peer (SmartScan not running on target PC), fall through to LMC Clipboard
+                if rec.source != "LAN Messenger":
+                    err = (
+                        f"PC {rec.name} ({addr}) tidak merespons di port SmartScan.\n"
+                        f"Detail: {tcp_exc}\n\nMencoba fallback ke LAN Messenger..."
+                    )
+                    self.status_var.set(err)
+
+        # Route 3: LAN Messenger 1.2.35 (lmc.exe) Clipboard + Auto-Open
+        pdfs = collect_pdfs_from_folder(folder_path)
+        copied = copy_files_to_windows_clipboard(pdfs if pdfs else [folder_path])
+        lmc_exe = find_lmc_exe()
+        if lmc_exe:
+            try:
+                os.startfile(lmc_exe)
+            except Exception:
+                pass
+        if copied:
+            msg = (
+                f"{len(pdfs)} file PDF dari '{folder_path.name}' sudah disalin ke Clipboard.\n"
+                f"Buka chat '{rec.name}' di LAN Messenger 1.2.35 lalu tekan Ctrl + V untuk mengirim!"
+            )
+            if not silent_on_ok:
+                messagebox.showinfo("Siap Kirim di LAN Messenger", msg)
+            return True, msg
+
+        err = "Gagal menyalin file ke Clipboard untuk LAN Messenger."
+        if not silent_on_ok:
+            messagebox.showerror("Gagal", err)
+        return False, err
+
+    def _send_last_folder_lan_manual(self) -> None:
+        folder = self.last_saved_folder or self.active_dir_var.get().strip()
+        if not folder or not os.path.isdir(folder):
+            folder = filedialog.askdirectory(title="Pilih Folder PDF untuk Dikirim via LAN")
+        if not folder:
+            return
+        self._send_folder_to_selected_lan_recipient(Path(folder), silent_on_ok=False)
+
+    def _on_lan_folder_received(self, sender: str, dest_dir: Path, count: int) -> None:
+        self.after(
+            0,
+            lambda: self.status_var.set(
+                f"📥 Diterima {count} PDF dari {sender} via LAN → {dest_dir}"
+            ),
+        )
+
     def _on_close(self) -> None:
         self._stop_scan_event.set()
         self._auto_scanning = False
+        self.lan_service.stop()
         try:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
         except Exception:

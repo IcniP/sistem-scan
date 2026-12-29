@@ -64,6 +64,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "default_cc": "",
         "subject_prefix": "Berkas Dokumen",
     },
+    "lan": {
+        "display_name": os.environ.get("USERNAME", "User"),
+        "auto_send_after_save": False,
+        "selected_recipient": "",
+        "contacts": [],  # list of {"name": "...", "target": "192.168.1.10" or "\\\\PC\\Share", "method": "auto|share|lmc"}
+    },
 }
 
 
