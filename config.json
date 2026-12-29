@@ -1,0 +1,39 @@
+{
+  "categories": {
+    "SK (Surat Keterangan)": [],
+    "IPK": [
+      "instruksi pencairan kredit"
+    ],
+    "Ceklist": [
+      "cek list",
+      "ceklist"
+    ],
+    "BA SK": [],
+    "Asuransi": [
+      "asuransi"
+    ],
+    "PK": [
+      "perjanjian kredit briguna"
+    ],
+    "Riplay": [
+      "riplay"
+    ],
+    "Lainnya": []
+  },
+  "stay_dir": "C:\\Users\\User\\Documents\\SmartScan_Output",
+  "stay_enabled": true,
+  "create_person_subfolder": true,
+  "classify_first_page_only": true,
+  "scanner": {
+    "driver": "twain",
+    "device_name": "PaperStream IP SP-1425",
+    "source": "feeder",
+    "dpi": 200,
+    "bitdepth": "color",
+    "naps2_path": ""
+  },
+  "pdf": {
+    "page_size": "Asli",
+    "max_kb": 0
+  }
+}
