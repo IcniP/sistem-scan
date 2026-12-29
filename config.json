@@ -27,10 +27,17 @@
   "scanner": {
     "driver": "twain",
     "device_name": "PaperStream IP SP-1425",
-    "source": "feeder",
+    "source": "Front Side (ADF)",
     "dpi": 200,
     "bitdepth": "color",
-    "naps2_path": ""
+    "naps2_path": "",
+    "scan_pagesize": "Auto",
+    "deskew": false,
+    "skip_blank": true,
+    "blank_threshold": 98.5,
+    "brightness": 0,
+    "contrast": 0,
+    "auto_scan_delay": 1.5
   },
   "pdf": {
     "page_size": "Asli",

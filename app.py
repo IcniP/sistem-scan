@@ -32,11 +32,131 @@ from core.pdf_engine import (
     resolve_output_path,
 )
 from core.scanner import (
+    PAPER_SOURCES,
     find_naps2_console,
     import_files_as_pages,
     list_scanner_devices,
     scan_pages_with_naps2,
 )
+
+
+class AdvancedSettingsDialog(tk.Toplevel):
+    """Advanced settings dialog for Fujitsu SP-1425 & Auto-Scan behavior."""
+
+    def __init__(self, parent: tk.Misc, scanner_cfg: dict) -> None:
+        super().__init__(parent)
+        self.title("Advanced Settings — Scanner Fujitsu SP-1425")
+        self.geometry("460x420")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        self.result: dict | None = None
+
+        frm = ttk.Frame(self, padding=14)
+        frm.pack(fill="both", expand=True)
+
+        # Driver & Scan Page Size
+        r1 = ttk.Frame(frm)
+        r1.pack(fill="x", pady=(0, 8))
+        ttk.Label(r1, text="Driver Scanner:", width=20).pack(side="left")
+        self.driver_var = tk.StringVar(value=scanner_cfg.get("driver", "twain"))
+        ttk.Combobox(
+            r1, textvariable=self.driver_var, values=["twain", "wia"], state="readonly", width=14
+        ).pack(side="left")
+
+        r2 = ttk.Frame(frm)
+        r2.pack(fill="x", pady=(0, 8))
+        ttk.Label(r2, text="Ukuran Kertas Scan:", width=20).pack(side="left")
+        self.pagesize_var = tk.StringVar(value=scanner_cfg.get("scan_pagesize", "Auto"))
+        ttk.Combobox(
+            r2,
+            textvariable=self.pagesize_var,
+            values=["Auto", "A4", "Legal", "Letter", "A5"],
+            state="readonly",
+            width=14,
+        ).pack(side="left")
+
+        # Deskew & Blank page skip
+        self.deskew_var = tk.BooleanVar(value=bool(scanner_cfg.get("deskew", False)))
+        ttk.Checkbutton(
+            frm, text="Auto-Luruskan kertas miring (--deskew)", variable=self.deskew_var
+        ).pack(anchor="w", pady=(2, 4))
+
+        self.skip_blank_var = tk.BooleanVar(value=bool(scanner_cfg.get("skip_blank", True)))
+        ttk.Checkbutton(
+            frm, text="Auto-Buang halaman kosong (Blank Page Removal)", variable=self.skip_blank_var
+        ).pack(anchor="w", pady=(0, 6))
+
+        r3 = ttk.Frame(frm)
+        r3.pack(fill="x", pady=(0, 8))
+        ttk.Label(r3, text="Sensitivitas Kosong (%):", width=22).pack(side="left")
+        self.blank_thr_var = tk.DoubleVar(value=float(scanner_cfg.get("blank_threshold", 98.5)))
+        ttk.Spinbox(
+            r3, from_=90.0, to=99.9, increment=0.5, textvariable=self.blank_thr_var, width=8
+        ).pack(side="left")
+
+        # Brightness & Contrast
+        r4 = ttk.Frame(frm)
+        r4.pack(fill="x", pady=(0, 8))
+        ttk.Label(r4, text="Brightness (-50..+50):", width=22).pack(side="left")
+        self.bright_var = tk.IntVar(value=int(scanner_cfg.get("brightness", 0)))
+        ttk.Spinbox(r4, from_=-50, to=50, increment=5, textvariable=self.bright_var, width=8).pack(
+            side="left"
+        )
+
+        r5 = ttk.Frame(frm)
+        r5.pack(fill="x", pady=(0, 8))
+        ttk.Label(r5, text="Contrast (-50..+50):", width=22).pack(side="left")
+        self.contrast_var = tk.IntVar(value=int(scanner_cfg.get("contrast", 0)))
+        ttk.Spinbox(r5, from_=-50, to=50, increment=5, textvariable=self.contrast_var, width=8).pack(
+            side="left"
+        )
+
+        # Auto-Scan loop delay
+        r6 = ttk.Frame(frm)
+        r6.pack(fill="x", pady=(0, 10))
+        ttk.Label(r6, text="Jeda Auto-Scan (detik):", width=22).pack(side="left")
+        self.delay_var = tk.DoubleVar(value=float(scanner_cfg.get("auto_scan_delay", 1.5)))
+        ttk.Spinbox(
+            r6, from_=0.5, to=10.0, increment=0.5, textvariable=self.delay_var, width=8
+        ).pack(side="left")
+
+        # Custom NAPS2 path
+        ttk.Label(frm, text="Path NAPS2.Console.exe (kosongkan untuk otomatis):").pack(anchor="w")
+        r7 = ttk.Frame(frm)
+        r7.pack(fill="x", pady=(4, 14))
+        self.naps2_var = tk.StringVar(value=scanner_cfg.get("naps2_path", ""))
+        ttk.Entry(r7, textvariable=self.naps2_var).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(r7, text="Browse...", width=9, command=self._browse_naps2).pack(side="right")
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", side="bottom")
+        ttk.Button(btns, text="Batal", command=self.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text="Simpan Pengaturan", command=self._on_save).pack(side="right")
+
+    def _browse_naps2(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Pilih NAPS2.Console.exe",
+            filetypes=[("Executable", "*.exe"), ("Semua File", "*.*")],
+            parent=self,
+        )
+        if chosen:
+            self.naps2_var.set(chosen)
+
+    def _on_save(self) -> None:
+        self.result = {
+            "driver": self.driver_var.get(),
+            "scan_pagesize": self.pagesize_var.get(),
+            "deskew": bool(self.deskew_var.get()),
+            "skip_blank": bool(self.skip_blank_var.get()),
+            "blank_threshold": float(self.blank_thr_var.get()),
+            "brightness": int(self.bright_var.get()),
+            "contrast": int(self.contrast_var.get()),
+            "auto_scan_delay": float(self.delay_var.get()),
+            "naps2_path": self.naps2_var.get().strip(),
+        }
+        self.destroy()
 
 
 class AddCategoryDialog(tk.Toplevel):
@@ -110,6 +230,8 @@ class SmartScanApp(tk.Tk):
         self._group_counter: int = 0
         self._preview_photo: ImageTk.PhotoImage | None = None
         self._busy: bool = False
+        self._stop_scan_event = threading.Event()
+        self._auto_scanning: bool = False
 
         # Directory Stay state:
         # `last_stayed_dir` = persistent folder remembered across saves.
@@ -131,7 +253,13 @@ class SmartScanApp(tk.Tk):
         sc = self.cfg.data["scanner"]
         self.driver_var = tk.StringVar(value=sc.get("driver", "twain"))
         self.device_var = tk.StringVar(value=sc.get("device_name", "PaperStream IP SP-1425"))
-        self.source_var = tk.StringVar(value=sc.get("source", "feeder"))
+        raw_src = sc.get("source", "Front Side (ADF)")
+        legacy_map = {
+            "feeder": "Front Side (ADF)",
+            "duplex": "Both Side (Duplex)",
+            "glass": "Flatbed",
+        }
+        self.source_var = tk.StringVar(value=legacy_map.get(raw_src, raw_src))
         self.dpi_var = tk.IntVar(value=int(sc.get("dpi", 200)))
         self.bitdepth_var = tk.StringVar(value=sc.get("bitdepth", "color"))
 
@@ -200,24 +328,24 @@ class SmartScanApp(tk.Tk):
         self.cmb_device.pack(side="left", padx=(4, 6))
         ttk.Button(row1, text="Deteksi", width=8, command=self._detect_scanners).pack(side="left", padx=(0, 10))
 
-        ttk.Label(row1, text="Sumber:").pack(side="left")
+        ttk.Label(row1, text="Paper Source:").pack(side="left")
         self.cmb_source = ttk.Combobox(
             row1,
             textvariable=self.source_var,
-            values=["feeder", "duplex", "glass"],
+            values=PAPER_SOURCES,
             state="readonly",
-            width=9,
+            width=18,
         )
-        self.cmb_source.pack(side="left", padx=(4, 10))
+        self.cmb_source.pack(side="left", padx=(4, 8))
 
         ttk.Label(row1, text="DPI:").pack(side="left")
         ttk.Combobox(
             row1,
             textvariable=self.dpi_var,
-            values=[150, 200, 300],
+            values=[150, 200, 300, 400],
             state="readonly",
             width=5,
-        ).pack(side="left", padx=(4, 10))
+        ).pack(side="left", padx=(4, 8))
 
         ttk.Label(row1, text="Warna:").pack(side="left")
         ttk.Combobox(
@@ -226,7 +354,11 @@ class SmartScanApp(tk.Tk):
             values=["color", "gray", "bw"],
             state="readonly",
             width=6,
-        ).pack(side="left", padx=(4, 0))
+        ).pack(side="left", padx=(4, 8))
+
+        ttk.Button(row1, text="⚙ Advanced", width=11, command=self._open_advanced_settings).pack(
+            side="left"
+        )
 
         # 2. ACTION BAR: Person, Document Type (+ Add), Scan, Import, Next Type
         act = ttk.LabelFrame(self, text="Input Scan & Tipe Dokumen", padding=(10, 6))
@@ -250,25 +382,41 @@ class SmartScanApp(tk.Tk):
 
         self.btn_scan = ttk.Button(
             act,
-            text="Scan (SP-1425)",
+            text="Scan 1x",
             style="Accent.TButton",
             command=self._start_scan,
         )
-        self.btn_scan.pack(side="left", padx=(0, 6))
+        self.btn_scan.pack(side="left", padx=(0, 5))
+
+        self.btn_auto_scan = ttk.Button(
+            act,
+            text="Auto Scan (Terus)",
+            style="Accent.TButton",
+            command=self._start_auto_scan,
+        )
+        self.btn_auto_scan.pack(side="left", padx=(0, 5))
+
+        self.btn_stop = ttk.Button(
+            act,
+            text="⏹ STOP",
+            state="disabled",
+            command=self._stop_scanning,
+        )
+        self.btn_stop.pack(side="left", padx=(0, 8))
 
         self.btn_import = ttk.Button(
             act,
-            text="Import File (PDF/Gambar)",
+            text="Import File",
             command=self._start_import,
         )
-        self.btn_import.pack(side="left", padx=(0, 6))
+        self.btn_import.pack(side="left", padx=(0, 5))
 
         self.btn_next_type = ttk.Button(
             act,
-            text="Lanjut Tipe Berikutnya →",
+            text="Lanjut Tipe →",
             command=self._next_document_type,
         )
-        self.btn_next_type.pack(side="left", padx=(0, 6))
+        self.btn_next_type.pack(side="left", padx=(0, 4))
 
         # 3. MAIN 3-COLUMN WORKSPACE
         main_pane = ttk.PanedWindow(self, orient="horizontal")
@@ -582,40 +730,133 @@ class SmartScanApp(tk.Tk):
         self.device_var.set(preferred)
         self.status_var.set(f"Scanner ditemukan: {preferred}")
 
-    def _set_busy(self, busy: bool, msg: str = "") -> None:
-        self._busy = busy
-        state = "disabled" if busy else "normal"
-        self.btn_scan.config(state=state)
-        self.btn_import.config(state=state)
-        if msg:
-            self.status_var.set(msg)
-
-    def _start_scan(self) -> None:
-        if self._busy:
+    def _open_advanced_settings(self) -> None:
+        dlg = AdvancedSettingsDialog(self, self.cfg.data["scanner"])
+        self.wait_window(dlg)
+        if not dlg.result:
             return
-        # Save latest scanner settings
+        self.cfg.data["scanner"].update(dlg.result)
+        self.driver_var.set(dlg.result["driver"])
+        self.cfg.save()
+        self._refresh_scanner_status()
+        self.status_var.set("Pengaturan lanjutan (Advanced Settings) berhasil disimpan.")
+
+    def _save_current_scanner_bar(self) -> None:
         self.cfg.data["scanner"]["device_name"] = self.device_var.get()
         self.cfg.data["scanner"]["source"] = self.source_var.get()
         self.cfg.data["scanner"]["dpi"] = int(self.dpi_var.get())
         self.cfg.data["scanner"]["bitdepth"] = self.bitdepth_var.get()
         self.cfg.save()
 
-        self._set_busy(True, "Menjalankan scanner Fujitsu SP-1425...")
+    def _set_busy(self, busy: bool, msg: str = "", force_stop_reset: bool = False) -> None:
+        if not busy and self._auto_scanning and not force_stop_reset:
+            # Keep STOP enabled while continuous Auto-Scan loop is active
+            if msg:
+                self.status_var.set(msg)
+            return
+        self._busy = busy
+        state = "disabled" if busy else "normal"
+        self.btn_scan.config(state=state)
+        self.btn_auto_scan.config(state=state)
+        self.btn_import.config(state=state)
+        self.btn_stop.config(state="normal" if busy else "disabled")
+        if msg:
+            self.status_var.set(msg)
+
+    def _stop_scanning(self) -> None:
+        if not self._busy and not self._auto_scanning:
+            return
+        self._stop_scan_event.set()
+        self.status_var.set("Menghentikan proses scan...")
+
+    def _scan_kwargs(self, allow_empty: bool = False) -> dict:
+        sc = self.cfg.data["scanner"]
+        return {
+            "output_dir": self.temp_dir,
+            "driver": self.driver_var.get(),
+            "device_name": self.device_var.get(),
+            "source": self.source_var.get(),
+            "dpi": int(self.dpi_var.get()),
+            "bitdepth": self.bitdepth_var.get(),
+            "custom_naps2_path": sc.get("naps2_path", ""),
+            "scan_pagesize": sc.get("scan_pagesize", "Auto"),
+            "deskew": bool(sc.get("deskew", False)),
+            "skip_blank": bool(sc.get("skip_blank", True)),
+            "blank_threshold": float(sc.get("blank_threshold", 98.5)),
+            "brightness": int(sc.get("brightness", 0)),
+            "contrast": int(sc.get("contrast", 0)),
+            "stop_event": self._stop_scan_event,
+            "allow_empty": allow_empty,
+        }
+
+    def _start_scan(self) -> None:
+        if self._busy:
+            return
+        self._save_current_scanner_bar()
+        self._stop_scan_event.clear()
+        self._auto_scanning = False
+        self._set_busy(True, f"Scanning ({self.source_var.get()})... Klik STOP untuk batal.")
 
         def worker() -> None:
             try:
-                pages = scan_pages_with_naps2(
-                    output_dir=self.temp_dir,
-                    driver=self.driver_var.get(),
-                    device_name=self.device_var.get(),
-                    source=self.source_var.get(),
-                    dpi=int(self.dpi_var.get()),
-                    bitdepth=self.bitdepth_var.get(),
-                    custom_naps2_path=self.cfg.data["scanner"].get("naps2_path", ""),
-                )
+                pages = scan_pages_with_naps2(**self._scan_kwargs(allow_empty=False))
+                if not pages:
+                    self.after(0, lambda: self._set_busy(False, "Scan dibatalkan.", force_stop_reset=True))
+                    return
                 self._process_incoming_pages(pages)
             except Exception as exc:
                 self.after(0, lambda e=exc: self._on_worker_error(str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _start_auto_scan(self) -> None:
+        """Continuous Auto-Scan loop: keeps scanning until the user clicks STOP."""
+        if self._busy:
+            return
+        self._save_current_scanner_bar()
+        self._stop_scan_event.clear()
+        self._auto_scanning = True
+        self._set_busy(
+            True,
+            f"AUTO SCAN AKTIF ({self.source_var.get()}) — masukkan kertas ke SP-1425. Klik STOP untuk berhenti.",
+        )
+
+        delay = max(0.5, float(self.cfg.data["scanner"].get("auto_scan_delay", 1.5)))
+
+        def worker() -> None:
+            batch_count = 0
+            try:
+                while not self._stop_scan_event.is_set():
+                    self.after(
+                        0,
+                        lambda bc=batch_count: self.status_var.set(
+                            f"AUTO SCAN AKTIF (berkas masuk: {bc}) — menunggu / memindai kertas di SP-1425... Klik STOP untuk berhenti."
+                        ),
+                    )
+                    pages = scan_pages_with_naps2(**self._scan_kwargs(allow_empty=True))
+                    if self._stop_scan_event.is_set():
+                        if pages:
+                            self._process_incoming_pages(pages)
+                        break
+                    if pages:
+                        batch_count += 1
+                        self._process_incoming_pages(pages)
+                    # Wait briefly before next continuous poll, responsive to STOP
+                    self._stop_scan_event.wait(timeout=delay)
+            except Exception as exc:
+                self._auto_scanning = False
+                self.after(0, lambda e=exc: self._on_worker_error(str(e)))
+                return
+
+            self._auto_scanning = False
+            self.after(
+                0,
+                lambda bc=batch_count: self._set_busy(
+                    False,
+                    f"Auto Scan dihentikan (STOP). Total {bc} batch masuk — cek Preview PDF lalu Simpan.",
+                    force_stop_reset=True,
+                ),
+            )
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1059,6 +1300,8 @@ class SmartScanApp(tk.Tk):
         )
 
     def _on_close(self) -> None:
+        self._stop_scan_event.set()
+        self._auto_scanning = False
         try:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
         except Exception:

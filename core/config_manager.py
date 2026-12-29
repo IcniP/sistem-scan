@@ -41,10 +41,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "scanner": {
         "driver": "twain",
         "device_name": "PaperStream IP SP-1425",
-        "source": "feeder",  # feeder | duplex | glass
+        "source": "Front Side (ADF)",  # Front Side (ADF) | Back Side (ADF) | Both Side (Duplex) | Flatbed
         "dpi": 200,
         "bitdepth": "color",  # color | gray | bw
         "naps2_path": "",
+        "scan_pagesize": "Auto",  # Auto | a4 | legal | letter | a5
+        "deskew": False,
+        "skip_blank": True,
+        "blank_threshold": 98.5,  # % white pixels to consider blank
+        "brightness": 0,  # -50 .. +50
+        "contrast": 0,  # -50 .. +50
+        "auto_scan_delay": 1.5,  # seconds between continuous scans
     },
     "pdf": {
         "page_size": "Asli",  # Asli | A4 | F4
