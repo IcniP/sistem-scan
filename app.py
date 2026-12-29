@@ -42,6 +42,7 @@ from core.pdf_engine import (
 )
 from core.scanner import (
     PAPER_SOURCES,
+    check_adf_paper_loaded,
     find_naps2_console,
     import_files_as_pages,
     list_scanner_devices,
@@ -392,7 +393,7 @@ class SmartScanApp(tk.Tk):
 
         self.btn_scan = ttk.Button(
             act,
-            text="Scan 1x",
+            text="Scan (SP-1425)",
             style="Accent.TButton",
             command=self._start_scan,
         )
@@ -400,8 +401,7 @@ class SmartScanApp(tk.Tk):
 
         self.btn_auto_scan = ttk.Button(
             act,
-            text="Auto Scan (Terus)",
-            style="Accent.TButton",
+            text="Siaga Kertas (ADF)",
             command=self._start_auto_scan,
         )
         self.btn_auto_scan.pack(side="left", padx=(0, 5))
@@ -811,13 +811,42 @@ class SmartScanApp(tk.Tk):
         self._save_current_scanner_bar()
         self._stop_scan_event.clear()
         self._auto_scanning = False
-        self._set_busy(True, f"Scanning ({self.source_var.get()})... Klik STOP untuk batal.")
+        source = self.source_var.get()
+        is_adf = source != "Flatbed"
+        self._set_busy(
+            True,
+            f"Memeriksa sensor kertas ({source})..." if is_adf else "Scanning Flatbed...",
+        )
 
         def worker() -> None:
             try:
-                pages = scan_pages_with_naps2(**self._scan_kwargs(allow_empty=False))
+                # For non-Flatbed (ADF), check hardware paper sensor first:
+                # if confirmed EMPTY, do NOT trigger the scanner.
+                if is_adf:
+                    loaded = check_adf_paper_loaded(self.device_var.get())
+                    if loaded is False:
+                        self.after(
+                            0,
+                            lambda: self._set_busy(
+                                False,
+                                "Tidak ada kertas di feeder SP-1425. Masukkan kertas lalu klik Scan.",
+                                force_stop_reset=True,
+                            ),
+                        )
+                        return
+
+                self.after(
+                    0,
+                    lambda: self.status_var.set(f"Scanning ({source})... Klik STOP untuk batal."),
+                )
+                pages = scan_pages_with_naps2(**self._scan_kwargs(allow_empty=is_adf))
                 if not pages:
-                    self.after(0, lambda: self._set_busy(False, "Scan dibatalkan.", force_stop_reset=True))
+                    msg = (
+                        "Scan dibatalkan."
+                        if self._stop_scan_event.is_set()
+                        else "Tidak ada kertas di feeder SP-1425."
+                    )
+                    self.after(0, lambda m=msg: self._set_busy(False, m, force_stop_reset=True))
                     return
                 self._process_incoming_pages(pages)
             except Exception as exc:
@@ -826,15 +855,29 @@ class SmartScanApp(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _start_auto_scan(self) -> None:
-        """Continuous Auto-Scan loop: keeps scanning until the user clicks STOP."""
+        """Hardware Feeder-Sensor Standby (non-Flatbed only).
+
+        Does NOT continuously trigger the scanner! It only queries the scanner's hardware
+        paper sensor (WIA 3087). If paper is detected -> scans immediately; if empty -> stays idle.
+        """
         if self._busy:
             return
+        source = self.source_var.get()
+        if source == "Flatbed":
+            messagebox.showinfo(
+                "Khusus Mode ADF",
+                "Deteksi kertas otomatis hanya tersedia untuk Paper Source selain Flatbed\n"
+                "(Front Side, Back Side, atau Both Side).\n\n"
+                "Untuk Flatbed, gunakan tombol 'Scan (SP-1425)'.",
+            )
+            return
+
         self._save_current_scanner_bar()
         self._stop_scan_event.clear()
         self._auto_scanning = True
         self._set_busy(
             True,
-            f"AUTO SCAN AKTIF ({self.source_var.get()}) — masukkan kertas ke SP-1425. Klik STOP untuk berhenti.",
+            f"SIAGA KERTAS ({source}) — memantau sensor kertas SP-1425. Klik STOP untuk berhenti.",
         )
 
         delay = max(0.5, float(self.cfg.data["scanner"].get("auto_scan_delay", 1.5)))
@@ -843,21 +886,38 @@ class SmartScanApp(tk.Tk):
             batch_count = 0
             try:
                 while not self._stop_scan_event.is_set():
-                    self.after(
-                        0,
-                        lambda bc=batch_count: self.status_var.set(
-                            f"AUTO SCAN AKTIF (berkas masuk: {bc}) — menunggu / memindai kertas di SP-1425... Klik STOP untuk berhenti."
-                        ),
-                    )
-                    pages = scan_pages_with_naps2(**self._scan_kwargs(allow_empty=True))
-                    if self._stop_scan_event.is_set():
+                    loaded = check_adf_paper_loaded(self.device_var.get())
+                    if loaded is None:
+                        self._auto_scanning = False
+                        self.after(
+                            0,
+                            lambda: self._set_busy(
+                                False,
+                                "Sensor kertas WIA tidak terbaca dari driver. Gunakan tombol 'Scan (SP-1425)' setelah memasukkan kertas.",
+                                force_stop_reset=True,
+                            ),
+                        )
+                        return
+
+                    if loaded is True:
+                        self.after(
+                            0,
+                            lambda: self.status_var.set(
+                                f"Kertas terdeteksi di SP-1425! Memindai ({source})..."
+                            ),
+                        )
+                        pages = scan_pages_with_naps2(**self._scan_kwargs(allow_empty=True))
                         if pages:
+                            batch_count += 1
                             self._process_incoming_pages(pages)
-                        break
-                    if pages:
-                        batch_count += 1
-                        self._process_incoming_pages(pages)
-                    # Wait briefly before next continuous poll, responsive to STOP
+                    else:
+                        self.after(
+                            0,
+                            lambda bc=batch_count: self.status_var.set(
+                                f"SIAGA KERTAS (berkas masuk: {bc}) — feeder kosong, menunggu kertas dimasukkan... (Klik STOP untuk selesai)"
+                            ),
+                        )
+
                     self._stop_scan_event.wait(timeout=delay)
             except Exception as exc:
                 self._auto_scanning = False
@@ -869,7 +929,7 @@ class SmartScanApp(tk.Tk):
                 0,
                 lambda bc=batch_count: self._set_busy(
                     False,
-                    f"Auto Scan dihentikan (STOP). Total {bc} batch masuk — cek Preview PDF lalu Simpan.",
+                    f"Siaga Kertas dihentikan (STOP). Total {bc} berkas masuk — cek Preview PDF lalu Simpan.",
                     force_stop_reset=True,
                 ),
             )

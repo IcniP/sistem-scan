@@ -24,8 +24,8 @@ Aplikasi desktop super ringan (**~61 MB RAM**) untuk scan dokumen dengan **Fujit
 
 * **Scanner Fujitsu SP-1425 (TWAIN / PaperStream IP):**
   * **4 Paper Source:** `Front Side (ADF)`, `Back Side (ADF)`, `Both Side (Duplex)`, dan `Flatbed`.
-  * **Auto Scan (Terus-Terusan) + Tombol `⏹ STOP`:** terus memindai & mengklasifikasi berkas yang dimasukkan sampai tombol **STOP** ditekan.
-  * **Advanced Settings (`⚙ Advanced`):** driver TWAIN/WIA, ukuran kertas scan, auto-luruskan (`--deskew`), auto-buang halaman kosong (*blank page removal*), brightness/contrast, dan jeda Auto-Scan.
+  * **Deteksi Sensor Kertas Bawaan (`Siaga Kertas (ADF)` + `⏹ STOP`):** khusus mode non-Flatbed — membaca sensor kertas feeder bawaan scanner (`WIA 3087`). Jika ada kertas → langsung scan; jika kosong → **tidak** menjalankan scanner.
+  * **Advanced Settings (`⚙ Advanced`):** driver TWAIN/WIA, ukuran kertas scan, auto-luruskan (`--deskew`), auto-buang halaman kosong (*blank page removal*), brightness/contrast, dan jeda cek sensor.
 * **2 Mode Kerja:**
   * **Mode Terpandu:** ketik Nama Orang → pilih Tipe → Scan → klik `Lanjut Tipe →`.
   * **Mode Otomatis (Halaman 1 Saja):** khusus berkas tersusun — hanya OCR Halaman 1 agar super cepat, halaman berikutnya otomatis ikut ke berkas yang sama.

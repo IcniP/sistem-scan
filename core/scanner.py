@@ -90,6 +90,58 @@ def list_scanner_devices(driver: str = "twain", custom_naps2_path: str = "") -> 
         return []
 
 
+def check_adf_paper_loaded(device_hint: str = "") -> Optional[bool]:
+    """Query the scanner's hardware ADF paper sensor via Windows WIA (Property 3087).
+
+    Returns:
+        True  -> Paper IS loaded in the ADF feeder (FEED_READY bit set).
+        False -> ADF feeder is EMPTY (do not start scanning).
+        None  -> Sensor status unavailable (e.g. driver doesn't expose WIA 3087 or no WIA device).
+    """
+    hint_safe = (device_hint or "").replace("'", "").strip().lower()
+    ps_script = f"""
+try {{
+  $dm = New-Object -ComObject WIA.DeviceManager
+  if ($dm.DeviceInfos.Count -eq 0) {{ Write-Output 'NONE'; exit 0 }}
+  $target = $null
+  foreach ($info in $dm.DeviceInfos) {{
+    if ($info.Type -eq 1) {{
+      $name = ''
+      try {{ $name = ($info.Properties.Item('Name').Value).ToString().ToLower() }} catch {{}}
+      if ($target -eq $null) {{ $target = $info }}
+      if ('{hint_safe}' -ne '' -and ($name -like '*{hint_safe}*' -or $name -like '*1425*' -or $name -like '*fujitsu*')) {{
+        $target = $info
+        break
+      }}
+    }}
+  }}
+  if ($target -eq $null) {{ Write-Output 'NONE'; exit 0 }}
+  $dev = $target.Connect()
+  $val = [int]($dev.Properties.Item('3087').Value)
+  if (($val -band 1) -ne 0) {{ Write-Output 'LOADED' }} else {{ Write-Output 'EMPTY' }}
+}} catch {{
+  Write-Output 'NONE'
+}}
+"""
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        out = (proc.stdout or "").strip().splitlines()
+        tag = out[-1].strip() if out else "NONE"
+        if tag == "LOADED":
+            return True
+        if tag == "EMPTY":
+            return False
+        return None
+    except Exception:
+        return None
+
+
 def is_blank_page(image_path: Path, white_percent_threshold: float = 98.5) -> bool:
     """Detect whether a scanned page is essentially blank (ultra-fast, low RAM)."""
     try:
